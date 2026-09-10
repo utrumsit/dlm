@@ -42,21 +42,26 @@ from .base import LLMBackend
 _PRESETS: dict[str, tuple[Sequence[str], bool]] = {
     "hermes": (["hermes", "-z"],            True),
     "claude": (["claude", "-p"],            False),
-    "codex":  (["codex",  "exec", "--quiet"], True),
+    "codex":  (["codex",  "exec"],          True),
 }
 
 
-def _resolve_command(spec: str) -> tuple[list[str], bool]:
+def _resolve_command(spec: str) -> tuple[list[str], list[str], bool]:
     """
-    Turn the part of `cli:` value AFTER the prefix into (argv, prompt_via_arg).
+    Split `cli:`-stripped spec into (base_argv, user_extras, prompt_via_arg).
+
+    base_argv is the preset's argv (e.g. ["hermes", "-z"]); user_extras is
+    everything the user typed after the head token. Final composition is
+    done by _build_argv, which knows each preset's flag layout.
 
     Examples:
-        "hermes"            -> (["hermes", "-z"], True)
-        "claude -p"         -> (["claude", "-p"], False)
+        "hermes"            -> (["hermes", "-z"], [],              True)
+        "claude -p"         -> (["claude", "-p"], ["-p"],         False)
         "hermes --provider sauron_qwen --model pi"
-                             -> (["hermes", "-z", "--provider", "sauron_qwen",
-                                  "--model", "pi"], True)
-        "codex"             -> (["codex", "exec", "--quiet"], True)
+                             -> (["hermes", "-z"],
+                                 ["--provider", "sauron_qwen",
+                                  "--model", "pi"],                True)
+        "codex"             -> (["codex", "exec"], [],             True)
     """
     parts = shlex.split(spec)
     if not parts:
@@ -64,39 +69,57 @@ def _resolve_command(spec: str) -> tuple[list[str], bool]:
 
     head = parts[0]
     if head in _PRESETS:
-        argv, prompt_via_arg = _PRESETS[head]
-        base = list(argv)
-        extras = parts[1:]
-        # Dedupe: if the user typed a flag the preset already includes
-        # (e.g. "claude -p" -> preset also has "-p"), don't double it.
-        seen = set(base)
-        for tok in extras:
+        base_argv, prompt_via_arg = _PRESETS[head]
+        # Dedupe user extras against the preset's own flags
+        # (e.g. "claude -p" -> preset has "-p", skip the dup).
+        seen = set(base_argv)
+        extras = []
+        for tok in parts[1:]:
             if tok in seen:
                 continue
             seen.add(tok)
-            base.append(tok)
-        return base, prompt_via_arg
+            extras.append(tok)
+        return list(base_argv), extras, prompt_via_arg
 
-    # Free-form command. Default to stdin delivery.
-    return list(parts), False
+    # Free-form command. Default to stdin delivery; no preset structure.
+    return list(parts), [], False
 
 
 # Map preset name -> index of the arg that takes the prompt value.
-# For Hermes, "-z" is followed by the prompt. For Codex "exec --quiet",
-# the prompt is appended as a positional after the subcommand.
-# This is used by CLIBackend.ask() to know where to slot the prompt.
+# For Hermes, "-z" is followed by the prompt. For Codex "exec", the
+# prompt is appended as a positional after the subcommand. Free-form
+# commands use argv + [prompt] (end).
+#
+# Hermes quirk: global flags like `-p <profile>` must come BEFORE `-z`
+# because argparse treats `-z` as a flag with an immediate value. So
+# for hermes, "extras" go between `hermes` and `-z`, and the prompt
+# follows `-z` directly.
 _PROMPT_FLAG_INDEX: dict[str, int] = {
-    "hermes": 2,   # argv = ["hermes", "-z", PROMPT, --provider, ...]
-    "codex": 3,    # argv = ["codex", "exec", "--quiet", PROMPT]
+    "hermes": 2,   # argv = ["hermes", "-z", PROMPT, ...]  (extras before -z)
+    "codex": 2,    # argv = ["codex", "exec", PROMPT, ...]
 }
 
 
-def _insert_prompt(argv: list[str], prompt: str, head: str) -> list[str]:
-    """Slot the prompt at the right position based on the preset head."""
-    idx = _PROMPT_FLAG_INDEX.get(head)
-    if idx is None:
-        return argv + [prompt]
-    return argv[:idx] + [prompt] + argv[idx:]
+def _build_argv(head: str, base: list[str], extras: list[str], prompt: str) -> list[str]:
+    """Build the final argv for a preset, respecting each agent's flag layout.
+
+    Hermes layout:  [hermes, <extras...>, -z, <prompt>]
+    Codex layout:   [codex, exec, <extras...>, <prompt>]
+    Claude:         prompt goes via stdin, no prompt-in-argv logic
+    """
+    if head == "hermes":
+        # Hermes: drop `-z` from base, splice in extras, then `-z`, then prompt.
+        # base for hermes is ["hermes", "-z"].
+        without_z = base[:-1]  # ["hermes"]
+        return without_z + extras + ["-z", prompt]
+
+    if head == "codex":
+        # base is ["codex", "exec"]. Extras slot before the prompt.
+        return base + extras + [prompt]
+
+    # Fallback (shouldn't reach — presets without _PROMPT_FLAG_INDEX
+    # use stdin delivery).
+    return base + extras + [prompt]
 
 
 def _build_prompt(context: str, question: str) -> str:
@@ -126,8 +149,9 @@ class CLIBackend(LLMBackend):
 
     def __init__(self, spec: str, timeout: Optional[float] = None):
         self._spec = spec
-        self._argv, self._prompt_via_arg = _resolve_command(spec)
-        self._head = shlex.split(spec)[0] if spec else ""
+        parts = shlex.split(spec)
+        self._argv, self._extras, self._prompt_via_arg = _resolve_command(spec)
+        self._head = parts[0] if parts else ""
         # Timeout priority: explicit arg > DLM_CLI_TIMEOUT env > 180s default.
         # 180s default because agent CLIs (Hermes in particular) take 10-30s
         # even on trivial prompts when hooks/skills/TUI warm up.
@@ -147,9 +171,8 @@ class CLIBackend(LLMBackend):
         prompt = _build_prompt(context, question)
 
         if self._prompt_via_arg:
-            # Slot the prompt at the right index for the preset (e.g. right
-            # after "hermes" before --provider/--model flags).
-            argv = _insert_prompt(self._argv, prompt, self._head)
+            # Each preset has its own argv layout (see _build_argv).
+            argv = _build_argv(self._head, self._argv, self._extras, prompt)
             stdin_data = None
         else:
             # Claude / default — prompt is the whole stdin.
@@ -185,7 +208,7 @@ class CLIBackend(LLMBackend):
             return (
                 f"Error: '{self._spec}' exited {proc.returncode}.\n"
                 + (f"  stderr: {stderr}\n" if stderr else "")
-                + f"  Command: {' '.join(self._argv)}"
+                + f"  Command: {' '.join(argv)}"
             )
 
         out = (proc.stdout or "").strip()

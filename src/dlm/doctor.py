@@ -268,7 +268,7 @@ def _check_llm():
         spec = active[len("cli:"):].strip()
         from .llm.cli_backend import _resolve_command
         try:
-            argv, _ = _resolve_command(spec)
+            argv, _, _ = _resolve_command(spec)
         except ValueError:
             check(label, "fail", "Empty cli: spec",
                   'Set llm.backend = "cli:hermes" or similar')
