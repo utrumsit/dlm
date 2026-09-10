@@ -136,6 +136,8 @@ You can also use it inside Reading Mode after opening a book:
 (dlm) > ask What is the main argument here?
 ```
 
+When you `ask` inside reading mode and the clipboard is empty, DLM auto-grabs the current page from the file itself (using the last `--set-page` you saved, plus `pdftotext` for PDFs or `ebooklib` for EPUBs). You don't need to copy anything if you've already told DLM where you are.
+
 #### Choosing your "ask" backend
 
 `dlm ask` is backend-agnostic. Three forms of `llm.backend` are supported:

@@ -62,6 +62,13 @@ def _read_context_from_stdin():
     Returns:
         tuple: (context_text, source_name) or (None, error_message)
     """
+    import select
+    # If stdin is closed (e.g. closed pipe from `dlm ask` invoked
+    # from a non-tty context), select() reports no fd → return early.
+    if not sys.stdin.isatty():
+        r, _, _ = select.select([sys.stdin], [], [], 0.0)
+        if not r:
+            return None, "No input received on stdin."
     try:
         text = sys.stdin.read().strip()
         if text:
@@ -91,6 +98,45 @@ def _resolve_context(question_args):
         # stdin was empty — fall through to clipboard
 
     return _read_context_from_clipboard()
+
+
+def _resolve_context_in_reading_mode(entry, progress_data):
+    """
+    Context resolver for the `ask` command inside reading_mode_loop.
+
+    Priority:
+      1. --file PATH if the user typed it (rare inside the REPL, but allowed)
+      2. Clipboard — preferred (highlights / selection)
+      3. Current page from the file itself, using the last-known page number
+         from reading_progress.json. Works for any reader (Sioyek, Skim,
+         Foliate, Apple Books) without IPC into the reader process.
+    """
+    # 1. Try the standard resolver first (clipboard / stdin)
+    context_text, source = _resolve_context({})
+    if context_text:
+        return context_text, source
+
+    # 2. Fall back to current page text from progress
+    file_id = entry.get("id")
+    page = (progress_data.get(file_id) or {}).get("page")
+    if not page:
+        return None, (
+            "Clipboard is empty and there's no last-read page on file. "
+            "Copy text in your reader (Ctrl/Cmd+C), or run `dlm --set-page N <query>` "
+            "to record where you are."
+        )
+
+    from .readers.current_page import get_page_text
+    file_path = LIBRARY_ROOT / entry["file_path"]
+    file_type = entry.get("file_type", "")
+    page_text = get_page_text(file_path, page, file_type)
+    if not page_text:
+        return None, (
+            f"Clipboard empty and couldn't extract page {page} from "
+            f"{file_path.name}. Copy text in your reader and try again."
+        )
+
+    return page_text, f"page {page} (from {file_path.name})"
 
 
 def fuzzy_match(query, text, threshold=0.6):
@@ -279,7 +325,11 @@ def reading_mode_loop(entry):
                 print("Please provide a question.")
                 continue
 
-            context_text, source = _resolve_context({})
+            # Inside reading mode we know which book the user has open.
+            # Use the smarter resolver: clipboard first, then auto-grab the
+            # current page from the file itself.
+            progress_data = load_progress()
+            context_text, source = _resolve_context_in_reading_mode(entry, progress_data)
             if not context_text:
                 print(f"Error: {source}")
                 continue

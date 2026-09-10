@@ -130,7 +130,28 @@ New categories must be added to **both** `CATEGORY_INFO` (top-level) or `DDC_SUB
 
 ## Asking the LLM about a page (agents)
 
-`dlm ask` is the reading-assistant entry point. The user selects text in their reader (Ctrl/Cmd+C) and runs `dlm ask "<question>"`. DLM reads the clipboard (or `--file PATH` / piped stdin) and sends context+question to the configured backend.
+`dlm ask` is the reading-assistant entry point. There are two ways it gets context:
+
+**Standalone** (from any shell):
+```bash
+dlm ask "what does Danka mean by definition 1.1.1?" --file notes.txt
+dlm ask "summarize this"            # uses clipboard
+cat excerpt.txt | dlm ask "ELI5?"   # uses stdin
+```
+
+**Inside reading mode** (after opening a book via `dlm`):
+```text
+(dlm) > ask What does Danka mean by definition 1.1.1? ELI5?
+```
+
+Context priority in reading mode:
+1. **Clipboard** — if you've highlighted text in Skim/Sioyek/Foliate and copied it, that's used.
+2. **Current page** — if the clipboard is empty, DLM auto-grabs the page you're on. The "page" comes from `reading_progress.json` (last `--set-page` you ran), and the text is extracted directly from the file:
+   - PDF → `pdftotext -layout -f N -l N file.pdf -`
+   - EPUB → `ebooklib` + `beautifulsoup4` (lazy-imported; missing deps fall back to clipboard)
+3. If neither is available, DLM tells you to copy text in the reader and try again.
+
+This works **reader-agnostically** — Sioyek, Skim, Foliate, Apple Books all just work because DLM reads from the file itself, not from the reader's IPC.
 
 The backend is selected by `llm.backend` in `~/.config/dlm/config.toml`. Three forms:
 

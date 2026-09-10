@@ -17,6 +17,11 @@ wordninja = "^2.0.0"
 tomli = {version = "^2.0", python = "<3.11"}
 tomli-w = "^1.0"
 pyperclip = "^1.8"
+# Optional: EPUB page-text extraction in `dlm ask` (auto-grab the page).
+# Imported lazily in src/dlm/readers/current_page.py; missing deps
+# fall back silently to clipboard-only.
+ebooklib = "^0.18"
+beautifulsoup4 = "^4.12"
 
 [tool.poetry.scripts]
 dlm = "dlm.cli:main"
