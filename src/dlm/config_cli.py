@@ -44,6 +44,7 @@ from .settings import LIBRARY_ROOT, LIBRARY_PY_PATH as LEGACY_LIBRARY_CONFIG
 
 ENV_OVERRIDES = {
     "llm.gemini.api_key": "GOOGLE_API_KEY",
+    "llm.http.api_key": "LLM_API_KEY",
 }
 
 

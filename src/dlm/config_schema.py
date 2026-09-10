@@ -31,10 +31,32 @@ class GeminiConfig:
 
 
 @dataclass
+class LLMHttpConfig:
+    """OpenAI-compatible HTTP backend settings (llama.cpp, vLLM, Ollama, etc.).
+
+    Used when llm.backend starts with "http:". The base URL is the value of
+    llm.backend itself (after stripping the prefix); these settings only
+    supply the credentials and model name.
+    """
+    base_url: str = ""   # also storable, but the prefix-stripped form is canonical
+    api_key: str = ""
+    model: str = ""
+
+    _dotted_prefix = "llm.http"
+
+
+@dataclass
 class LLMConfig:
-    """LLM backend settings."""
-    backend: str = "gemini"      # only "gemini" supported in v1
+    """LLM backend settings.
+
+    Supported forms for `backend`:
+      - "gemini" / "native:gemini"     built-in native backend
+      - "cli:<command>"                shell out to a local agent CLI
+      - "http:<base_url>"              OpenAI-compatible HTTP endpoint
+    """
+    backend: str = "gemini"
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
+    http: LLMHttpConfig = field(default_factory=LLMHttpConfig)
 
     _dotted_prefix = "llm"
 

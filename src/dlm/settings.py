@@ -80,6 +80,9 @@ _config_store = {
     "FOLIATE_BINARY": "foliate",
     "FOLIATE_LIBRARY_DIR": "~/.local/share/com.github.johnfactotum.Foliate",
     "LLM_BACKEND": "gemini",
+    "LLM_HTTP_BASE_URL": "",
+    "LLM_HTTP_API_KEY": "",
+    "LLM_HTTP_MODEL": "",
 }
 
 
@@ -126,6 +129,14 @@ def _apply_toml_to_store(toml_data: dict):
         _config_store["GOOGLE_CLIENT_ID"] = gemini["client_id"]
     if gemini.get("client_secret"):
         _config_store["GOOGLE_CLIENT_SECRET"] = gemini["client_secret"]
+
+    http = llm.get("http", {})
+    if http.get("base_url"):
+        _config_store["LLM_HTTP_BASE_URL"] = http["base_url"]
+    if "api_key" in http and http["api_key"]:
+        _config_store["LLM_HTTP_API_KEY"] = http["api_key"]
+    if "model" in http and http["model"]:
+        _config_store["LLM_HTTP_MODEL"] = http["model"]
 
 
 def _apply_py_config(mod):

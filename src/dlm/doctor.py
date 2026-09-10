@@ -22,6 +22,10 @@ from .settings import (
     GOOGLE_API_KEY,
     GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET,
+    LLM_BACKEND,
+    LLM_HTTP_BASE_URL,
+    LLM_HTTP_API_KEY,
+    LLM_HTTP_MODEL,
 )
 
 # ── ANSI colours ──────────────────────────────────────────────────────────
@@ -248,39 +252,112 @@ def _check_joplin():
         check("Joplin", "fail", str(e))
 
 
-def _check_gemini():
-    """Check Gemini credentials (API key or OAuth tokens)."""
-    # 1. API key
-    if GOOGLE_API_KEY:
-        check("Gemini", "ok", "API key configured")
-        return
+def _check_llm():
+    """Check the active LLM backend (Gemini, CLI agent, or HTTP endpoint).
 
-    # 2. OAuth tokens
-    token_path = Path.home() / ".config" / "dlm" / "oauth_token.json"
-    if token_path.exists():
+    Reads llm.backend from config (with DLM_BACKEND env override) and
+    verifies it's actually usable — credentials, binary on PATH, or HTTP
+    reachability, depending on the form.
+    """
+    import os as _os
+    active = _os.environ.get("DLM_BACKEND") or LLM_BACKEND or "gemini"
+    label = f"LLM ({active})"
+
+    # ── CLI backends ──────────────────────────────────────────────────
+    if active.startswith("cli:"):
+        spec = active[len("cli:"):].strip()
+        from .llm.cli_backend import _resolve_command
         try:
-            with open(token_path) as f:
-                data = json.load(f)
-            has_token = bool(data.get("token"))
-            has_refresh = bool(data.get("refresh_token"))
-            if has_token or has_refresh:
-                detail = "OAuth token stored"
-                if has_refresh:
-                    detail += " (with refresh)"
-                check("Gemini", "ok", detail)
-                return
-        except (json.JSONDecodeError, OSError):
-            pass
+            argv, _ = _resolve_command(spec)
+        except ValueError:
+            check(label, "fail", "Empty cli: spec",
+                  'Set llm.backend = "cli:hermes" or similar')
+            return
 
-    # 3. Check if OAuth client credentials are at least configured (can re-auth)
-    if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET:
-        check("Gemini", "warn", "OAuth credentials set but no token",
-              "Run dlm-auth to authenticate")
+        binary = argv[0]
+        if shutil.which(binary) or (os.path.isabs(binary) and os.access(binary, os.X_OK)):
+            extras = " ".join(argv[1:]) if len(argv) > 1 else ""
+            check(label, "ok",
+                  f"{binary} available" + (f" ({extras})" if extras else ""))
+        else:
+            check(label, "fail",
+                  f"'{binary}' not found on PATH",
+                  f"Install {binary}, or change llm.backend to a backend you have")
         return
 
-    # 4. Nothing
-    check("Gemini", "warn", "No credentials configured",
-          "Run dlm-auth or set llm.gemini.api_key in config")
+    # ── HTTP backends (http:<url> form, or bare http(s):// URL) ───────
+    if active.startswith("http:") or active.startswith("http://") or active.startswith("https://"):
+        if active.startswith("http:"):
+            base_url = active[len("http:"):].strip()
+        else:
+            base_url = active
+
+        if not base_url:
+            check(label, "warn", "No base_url configured",
+                  'Set llm.backend = "http:http://host:port/v1"')
+            return
+
+        # Cheap reachability probe — accept any 2xx/4xx as proof of contact.
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                f"{base_url.rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {LLM_HTTP_API_KEY}"}
+                          if LLM_HTTP_API_KEY else {},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                _ = resp.status  # any response counts
+            ok = True
+        except Exception:
+            ok = False
+
+        model = LLM_HTTP_MODEL or "(no model set)"
+        if ok:
+            check(label, "ok", f"{base_url} reachable (model: {model})")
+        else:
+            check(label, "warn",
+                  f"Cannot reach {base_url} (model: {model})",
+                  "Check the URL is correct and the server is running")
+        return
+
+    # ── Native backends ───────────────────────────────────────────────
+    if active in ("gemini", "native:gemini"):
+        # 1. API key
+        if GOOGLE_API_KEY:
+            check("Gemini", "ok", "API key configured")
+            return
+
+        # 2. OAuth tokens
+        token_path = Path.home() / ".config" / "dlm" / "oauth_token.json"
+        if token_path.exists():
+            try:
+                with open(token_path) as f:
+                    data = json.load(f)
+                has_token = bool(data.get("token"))
+                has_refresh = bool(data.get("refresh_token"))
+                if has_token or has_refresh:
+                    detail = "OAuth token stored"
+                    if has_refresh:
+                        detail += " (with refresh)"
+                    check("Gemini", "ok", detail)
+                    return
+            except (json.JSONDecodeError, OSError):
+                pass
+
+        # 3. OAuth client credentials (can re-auth)
+        if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET:
+            check("Gemini", "warn", "OAuth credentials set but no token",
+                  "Run dlm-auth to authenticate")
+            return
+
+        # 4. Nothing
+        check("Gemini", "warn", "No credentials configured",
+              "Run dlm-auth or set llm.gemini.api_key in config")
+        return
+
+    # Unknown form
+    check(label, "fail", "Unrecognized backend",
+          'Use native:<name>, cli:<command>, or http:<base_url>')
 
 
 def _check_clipboard():
@@ -366,7 +443,7 @@ CHECKS = [
     _check_pdf_reader,
     _check_epub_reader,
     _check_joplin,
-    _check_gemini,
+    _check_llm,
     _check_clipboard,
 ]
 

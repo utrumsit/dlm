@@ -136,6 +136,52 @@ You can also use it inside Reading Mode after opening a book:
 (dlm) > ask What is the main argument here?
 ```
 
+#### Choosing your "ask" backend
+
+`dlm ask` is backend-agnostic. Three forms of `llm.backend` are supported:
+
+| Form | Example | Use when |
+|------|---------|----------|
+| `native:gemini` (or just `gemini`) | `gemini` | You want Google's Gemini, configured via `dlm-auth` or `llm.gemini.api_key` |
+| `cli:<command>` | `cli:hermes --provider sauron_qwen --model pi` | You want to route through a local agent CLI (Hermes, Claude Code, Codex, Ollama, anything) |
+| `http:<base_url>` | `http:http://100.89.104.72:8099/v1` | You have an OpenAI-compatible endpoint (llama.cpp, vLLM, Ollama, LM Studio, OpenAI) |
+
+In `~/.config/dlm/config.toml`:
+
+```toml
+[llm]
+# Pick one of:
+backend = "gemini"
+# backend = "cli:hermes --provider sauron_qwen --model pi"
+# backend = "http:http://localhost:11434/v1"
+
+# Required only for http: backends
+[llm.http]
+# api_key = "..."   # or set LLM_API_KEY env var
+# model   = "qwen3.8-flash-next"
+```
+
+You can override per-invocation with the `DLM_BACKEND` environment variable:
+
+```bash
+DLM_BACKEND="cli:claude -p" dlm ask "summarize this"
+```
+
+For CLI backends, bump the per-call timeout if the agent is slow to start:
+
+```bash
+DLM_CLI_TIMEOUT=300 dlm ask "..."
+```
+
+Built-in CLI presets (work without flags):
+*   `cli:hermes` → `hermes -z "<prompt>"` (pass `--provider`, `--model` as extras)
+*   `cli:claude` → `claude -p` (reads prompt from stdin)
+*   `cli:codex`  → `codex exec --quiet "<prompt>"`
+
+Free-form CLIs are also accepted: `cli:ollama run llama3.2`, `cli:/usr/local/bin/my-agent --chat`, etc.
+
+Run `dlm-doctor` to see which backend is active and whether it's reachable.
+
 ### Sync Notes
 In the reading prompt, sync highlights to Joplin:
 ```text

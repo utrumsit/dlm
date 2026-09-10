@@ -22,6 +22,8 @@ This code directory is synced via **Syncthing** across multiple machines (macOS 
 ## What This Is
 A cross-platform CLI toolset for managing a personal digital library using Dewey Decimal Classification (DDC). Search via fzf, open PDFs in Skim (macOS) or Sioyek (Linux), EPUBs in Apple Books (macOS) or Foliate (Linux), extract annotations, and sync notes to Joplin.
 
+**Why it exists:** Humble Bundle (and similar) dumped a lot of PDFs with no good way to find or read them. The loop is search → open in a real reader → highlights into Joplin. Not Calibre. Karl will make it cooler later; do not expand it in a setup session.
+
 ## Architecture: Code vs Data
 **Critical concept:** The code repo and the library data are separate. The code lives here (synced by Syncthing). The actual books, catalog, and config live at `DLM_LIBRARY_ROOT` (synced separately via OneDrive/rclone).
 
@@ -65,7 +67,7 @@ TOML config at `~/.config/dlm/config.toml`. Schema defined as dataclasses in `co
 | `fzf.py` | Interactive fzf-based search with preview panel |
 | `opener.py` | Unified file opener — delegates to `readers/` package |
 | `readers/` | Reader abstraction (Skim, Apple Books, Sioyek, Foliate) |
-| `llm/` | LLM backend abstraction (v1: Gemini only) |
+| `llm/` | LLM backend abstraction. `native:gemini`, `cli:<command>`, `http:<url>` |
 | `auth/` | Google OAuth2 flow for Gemini |
 | `data.py` | Shared data access — `load_catalog()`, `load_progress()`, `save_progress()` |
 | `catalog.py` | Scans library folders, extracts PDF/EPUB metadata, builds `catalog.json` |
@@ -125,6 +127,36 @@ Top-level folders follow `NNN_Name` pattern matching Dewey centuries:
 Subcategories nest inside: e.g., `700_Arts/780_Music/781.65_Jazz/`
 
 New categories must be added to **both** `CATEGORY_INFO` (top-level) or `DDC_SUBCATEGORIES` (nested) in `catalog.py`, **and** to `init.py` if they should be created on first run.
+
+## Asking the LLM about a page (agents)
+
+`dlm ask` is the reading-assistant entry point. The user selects text in their reader (Ctrl/Cmd+C) and runs `dlm ask "<question>"`. DLM reads the clipboard (or `--file PATH` / piped stdin) and sends context+question to the configured backend.
+
+The backend is selected by `llm.backend` in `~/.config/dlm/config.toml`. Three forms:
+
+```toml
+[llm]
+# 1. Built-in (Gemini — needs dlm-auth or llm.gemini.api_key)
+backend = "gemini"
+
+# 2. Shell out to a local agent CLI
+#    Hermes preset uses -z for one-shot; pass provider/model as extras.
+backend = "cli:hermes --provider sauron_qwen --model pi"
+#    Other presets: "cli:claude", "cli:codex", or any free-form command.
+#    Use DLM_CLI_TIMEOUT=300 if the agent is slow to start.
+
+# 3. OpenAI-compatible HTTP endpoint (llama.cpp, vLLM, Ollama, LM Studio)
+# backend = "http:http://100.89.104.72:8099/v1"
+# [llm.http]
+# api_key = "..."    # or LLM_API_KEY env var
+# model   = "qwen3.8-flash-next"
+```
+
+Override per-invocation with `DLM_BACKEND="cli:claude -p" dlm ask "..."`.
+
+**Each machine picks its own.** The config is per-machine (Syncthing excludes it), so the macOS box can use Gemini while the Linux box uses sauron_qwen via Hermes. `dlm-doctor` shows which one is active and whether it's reachable.
+
+CLI backend contract: the agent receives the prompt on stdin (or as a positional/flag arg for `prompt_via_arg` presets) and writes its answer on stdout. DLM wraps it in the "expert reading assistant" prompt format.
 
 ## Sorting a book bundle (agents)
 
