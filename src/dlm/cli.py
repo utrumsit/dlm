@@ -276,6 +276,7 @@ def reading_mode_loop(entry):
     print(f"\n--- Reading Session: {entry['title']} ---")
     print("Commands:")
     print("  ask <question>   Ask AI about the current page")
+    print("  page N           Set the current page number (for `ask` fallback)")
     print("  notes            Export notes to Joplin now")
     print("  done             Mark this book as read")
     print("  unread           Remove read status")
@@ -293,6 +294,28 @@ def reading_mode_loop(entry):
 
         if user_input.lower() in ["q", "quit", "exit"]:
             break
+
+        # page N — set the current page number so the next `ask` fallback
+        # grabs the right page. (Sioyek/Foliate/Skim don't expose current
+        # page over IPC; this is the cheapest manual sync.)
+        if user_input.lower().startswith("page "):
+            parts = user_input.split(maxsplit=1)
+            if len(parts) < 2 or not parts[1].strip().isdigit():
+                print("Usage: page N   (N is a positive integer)")
+                continue
+            new_page = int(parts[1].strip())
+            if new_page < 1:
+                print("Page must be 1 or higher.")
+                continue
+            progress_data = load_progress()
+            file_id = entry.get("id")
+            if file_id not in progress_data:
+                progress_data[file_id] = {}
+            progress_data[file_id]["page"] = new_page
+            progress_data[file_id]["last_opened"] = datetime.now().isoformat()
+            save_progress(progress_data)
+            print(f"📖 Page set to {new_page}.")
+            continue
 
         if user_input.lower() == "done":
             progress_data = load_progress()
