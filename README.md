@@ -134,9 +134,11 @@ Context sources (in priority order):
 You can also use it inside Reading Mode after opening a book:
 ```text
 (dlm) > ask What is the main argument here?
+(dlm) > askp What does Danka mean by definition 1.1.1?
+(dlm) > askp 50 Explain the diagram
 ```
 
-When you `ask` inside reading mode and the clipboard is empty, DLM auto-grabs the current page from the file itself (using the last `--set-page` you saved, plus `pdftotext` for PDFs or `ebooklib` for EPUBs). You don't need to copy anything if you've already told DLM where you are.
+`ask` uses the clipboard if it has anything, then falls back to the current page. `askp` / `askpage` **always** uses the page (`pdftotext` / ebooklib) and ignores the clipboard — use it when the clipboard has leftover text from something else. A leading number (`askp 50 …` or `askp -p 50 …`) picks that page and saves it as your place in the book. The page otherwise comes from the last `page N` / `--set-page` you ran.
 
 #### Choosing your "ask" backend
 

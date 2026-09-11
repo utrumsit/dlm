@@ -142,14 +142,17 @@ cat excerpt.txt | dlm ask "ELI5?"   # uses stdin
 **Inside reading mode** (after opening a book via `dlm`):
 ```text
 (dlm) > ask What does Danka mean by definition 1.1.1? ELI5?
+(dlm) > askp What does Danka mean by definition 1.1.1?
+(dlm) > askp 50 Explain the diagram
 ```
 
-Context priority in reading mode:
-1. **Clipboard** — if you've highlighted text in Skim/Sioyek/Foliate and copied it, that's used.
-2. **Current page** — if the clipboard is empty, DLM auto-grabs the page you're on. The "page" comes from `reading_progress.json` (last `--set-page` you ran), and the text is extracted directly from the file:
+- `ask` — clipboard if non-empty, else the saved page. Stale clipboard from another app will win.
+- `askp` / `askpage` — **always the page**, ignores clipboard. Optional page: `askp 50 <q>` or `askp -p 50 <q>` (also writes `reading_progress.json`).
+
+The page comes from `reading_progress.json` (last `page N` / `--set-page` / `askp N`), and the text is extracted directly from the file:
    - PDF → `pdftotext -layout -f N -l N file.pdf -`
    - EPUB → `ebooklib` + `beautifulsoup4` (lazy-imported; missing deps fall back to clipboard)
-3. If neither is available, DLM tells you to copy text in the reader and try again.
+If neither clipboard nor a saved page is available, DLM tells you to copy text or run `page N` / `askp N <question>`.
 
 This works **reader-agnostically** — Sioyek, Skim, Foliate, Apple Books all just work because DLM reads from the file itself, not from the reader's IPC.
 

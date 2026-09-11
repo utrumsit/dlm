@@ -100,30 +100,12 @@ def _resolve_context(question_args):
     return _read_context_from_clipboard()
 
 
-def _resolve_context_in_reading_mode(entry, progress_data):
-    """
-    Context resolver for the `ask` command inside reading_mode_loop.
-
-    Priority:
-      1. --file PATH if the user typed it (rare inside the REPL, but allowed)
-      2. Clipboard — preferred (highlights / selection)
-      3. Current page from the file itself, using the last-known page number
-         from reading_progress.json. Works for any reader (Sioyek, Skim,
-         Foliate, Apple Books) without IPC into the reader process.
-    """
-    # 1. Try the standard resolver first (clipboard / stdin)
-    context_text, source = _resolve_context({})
-    if context_text:
-        return context_text, source
-
-    # 2. Fall back to current page text from progress
-    file_id = entry.get("id")
-    page = (progress_data.get(file_id) or {}).get("page")
+def _page_context(entry, page):
+    """Extract one page of the open book. Returns (text, source) or (None, err)."""
     if not page:
         return None, (
-            "Clipboard is empty and there's no last-read page on file. "
-            "Copy text in your reader (Ctrl/Cmd+C), or run `dlm --set-page N <query>` "
-            "to record where you are."
+            "No last-read page on file. "
+            "Run `page N` or `askp N <question>` to say where you are."
         )
 
     from .readers.current_page import get_page_text
@@ -132,11 +114,110 @@ def _resolve_context_in_reading_mode(entry, progress_data):
     page_text = get_page_text(file_path, page, file_type)
     if not page_text:
         return None, (
-            f"Clipboard empty and couldn't extract page {page} from "
-            f"{file_path.name}. Copy text in your reader and try again."
+            f"Couldn't extract page {page} from {file_path.name}. "
+            "Copy text in your reader and use `ask`, or check the page number."
         )
-
     return page_text, f"page {page} (from {file_path.name})"
+
+
+def _resolve_context_in_reading_mode(entry, progress_data, *, skip_clipboard=False, page_override=None):
+    """
+    Context resolver for ask / askp inside reading_mode_loop.
+
+    `ask` (skip_clipboard=False): clipboard first, then saved page.
+    `askp` (skip_clipboard=True): always the page — saved, or page_override.
+    """
+    if not skip_clipboard:
+        context_text, source = _resolve_context({})
+        if context_text:
+            return context_text, source
+
+    page = page_override
+    if page is None:
+        page = (progress_data.get(entry.get("id")) or {}).get("page")
+
+    context_text, source = _page_context(entry, page)
+    if context_text:
+        return context_text, source
+    if skip_clipboard or not source:
+        return None, source
+    return None, "Clipboard is empty and " + source[0].lower() + source[1:]
+
+
+def _preview_context(text, width=80):
+    """One-line snippet so stale clipboard is obvious before the LLM call."""
+    preview = " ".join(text.split())
+    if len(preview) > width:
+        preview = preview[:width] + "…"
+    return preview
+
+
+def _parse_askpage_args(rest):
+    """Parse `askp` / `askpage` args.
+
+    Forms:
+      askp <question>
+      askp 50 <question>
+      askp -p 50 <question>
+      askp --page 50 <question>
+
+    A leading all-digits token is the page. `1.1.1` is not a page number.
+
+    Returns:
+        (page_or_None, question) or (None, None) on usage error (message printed).
+    """
+    tokens = rest.split()
+    if not tokens:
+        print("Usage: askp [N | -p N] <question>")
+        print("  askp <question>           this page (skips clipboard)")
+        print("  askp 50 <question>        page 50 (skips clipboard)")
+        print("  askp -p 50 <question>     same, explicit")
+        return None, None
+
+    page = None
+    if tokens[0] in ("-p", "--page"):
+        if len(tokens) < 2 or not tokens[1].isdigit() or int(tokens[1]) < 1:
+            print("Usage: askp -p N <question>   (N is a positive integer)")
+            return None, None
+        page = int(tokens[1])
+        question = " ".join(tokens[2:])
+    elif tokens[0].isdigit():
+        page = int(tokens[0])
+        if page < 1:
+            print("Page must be 1 or higher.")
+            return None, None
+        question = " ".join(tokens[1:])
+    else:
+        question = rest.strip()
+
+    if not question:
+        print("Please provide a question.")
+        print("Usage: askp [N | -p N] <question>")
+        return None, None
+    return page, question
+
+
+def _save_page(entry, page):
+    """Record the current page in reading_progress.json."""
+    progress_data = load_progress()
+    file_id = entry.get("id")
+    if file_id not in progress_data:
+        progress_data[file_id] = {}
+    progress_data[file_id]["page"] = page
+    progress_data[file_id]["last_opened"] = datetime.now().isoformat()
+    save_progress(progress_data)
+    return progress_data
+
+
+def _print_ask_answer(context_text, source, question):
+    """Show a context preview, call the LLM, print the answer."""
+    print(f'Context from {source} ({len(context_text)} chars): "{_preview_context(context_text)}"')
+    print("Asking...")
+    backend = get_backend()
+    answer = backend.ask(context_text, question)
+    print("\n--- Answer ---")
+    print(answer)
+    print("--------------")
 
 
 def fuzzy_match(query, text, threshold=0.6):
@@ -275,12 +356,13 @@ def reading_mode_loop(entry):
     """Interactive loop for the active reading session."""
     print(f"\n--- Reading Session: {entry['title']} ---")
     print("Commands:")
-    print("  ask <question>   Ask AI about the current page")
-    print("  page N           Set the current page number (for `ask` fallback)")
-    print("  notes            Export notes to Joplin now")
-    print("  done             Mark this book as read")
-    print("  unread           Remove read status")
-    print("  q                Quit reading session (and return to search)")
+    print("  ask <question>            Ask AI (clipboard if set, else this page)")
+    print("  askp [N] <question>       Ask AI about this page (skips clipboard)")
+    print("  page N                    Set the current page number")
+    print("  notes                     Export notes to Joplin now")
+    print("  done                      Mark this book as read")
+    print("  unread                    Remove read status")
+    print("  q                         Quit reading session (and return to search)")
 
     while True:
         try:
@@ -295,7 +377,7 @@ def reading_mode_loop(entry):
         if user_input.lower() in ["q", "quit", "exit"]:
             break
 
-        # page N — set the current page number so the next `ask` fallback
+        # page N — set the current page number so the next `ask`/`askp`
         # grabs the right page. (Sioyek/Foliate/Skim don't expose current
         # page over IPC; this is the cheapest manual sync.)
         if user_input.lower().startswith("page "):
@@ -307,13 +389,7 @@ def reading_mode_loop(entry):
             if new_page < 1:
                 print("Page must be 1 or higher.")
                 continue
-            progress_data = load_progress()
-            file_id = entry.get("id")
-            if file_id not in progress_data:
-                progress_data[file_id] = {}
-            progress_data[file_id]["page"] = new_page
-            progress_data[file_id]["last_opened"] = datetime.now().isoformat()
-            save_progress(progress_data)
+            _save_page(entry, new_page)
             print(f"📖 Page set to {new_page}.")
             continue
 
@@ -342,30 +418,44 @@ def reading_mode_loop(entry):
             export_notes_to_joplin(entry)
             continue
 
-        if user_input.lower().startswith("ask "):
-            question = user_input[4:].strip()
+        cmd = user_input.split(maxsplit=1)[0].lower()
+        rest = user_input[len(cmd):].strip()
+
+        # askpage / askp — always the page, ignore clipboard.
+        # Optional page: `askp 50 …` or `askp -p 50 …` (also saves progress).
+        if cmd in ("askp", "askpage"):
+            page_override, question = _parse_askpage_args(rest)
+            if question is None:
+                continue
+            if page_override is not None:
+                progress_data = _save_page(entry, page_override)
+            else:
+                progress_data = load_progress()
+            context_text, source = _resolve_context_in_reading_mode(
+                entry, progress_data, skip_clipboard=True, page_override=page_override
+            )
+            if not context_text:
+                print(f"Error: {source}")
+                continue
+            _print_ask_answer(context_text, source, question)
+            continue
+
+        if cmd == "ask":
+            question = rest
             if not question:
                 print("Please provide a question.")
                 continue
 
-            # Inside reading mode we know which book the user has open.
-            # Use the smarter resolver: clipboard first, then auto-grab the
-            # current page from the file itself.
+            # Clipboard first, then auto-grab the saved page from the file.
             progress_data = load_progress()
             context_text, source = _resolve_context_in_reading_mode(entry, progress_data)
             if not context_text:
                 print(f"Error: {source}")
                 continue
-
-            print(f"Context from {source} ({len(context_text)} chars). Asking...")
-            backend = get_backend()
-            answer = backend.ask(context_text, question)
-            print("\n--- Answer ---")
-            print(answer)
-            print("--------------")
+            _print_ask_answer(context_text, source, question)
             continue
 
-        print("Unknown command. Try 'ask ...', 'notes', 'done', or 'q'.")
+        print("Unknown command. Try 'ask ...', 'askp ...', 'notes', 'done', or 'q'.")
 
 
 def open_file(entry, set_page=None):
