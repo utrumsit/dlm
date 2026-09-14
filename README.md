@@ -10,7 +10,7 @@ Now featuring an **AI Reading Assistant** that answers questions about selected 
 
 *   **System-Wide CLI:** Type `dlm` from anywhere to fuzzy-search your library.
 *   **AI Reading Assistant:** Select text in your reader, copy it, then run `dlm ask "what does this mean?"` — DLM sends the selection to Gemini and prints the answer.
-*   **Smart Annotation Sync:** Auto-extracts highlights from Skim (macOS PDF), Sioyek (Linux/macOS PDF), and Foliate (Linux EPUB) to Joplin, with intelligent dedup.
+*   **Smart Annotation Sync:** Run `notes` in a reading session to extract highlights from Skim (macOS PDF), Sioyek (Linux/macOS PDF), and Foliate (Linux EPUB) into Joplin. Sioyek and Foliate exports track previously synced highlights per book.
 *   **Auto-Sorting:** Automatically organizes `_Inbox` files into DDC subject folders.
 *   **Bundle ingest (agents):** `dlm-sort-inbox` files a Humble/O'Reilly drop using PDF-native metadata instead of Open Library.
 *   **Code/Data Separation:** Your library lives wherever you want (local, OneDrive, Dropbox); the code lives here.
@@ -88,11 +88,13 @@ This installs the following commands system-wide:
     dlm-config check    # shows defaults, offers to write config.toml
     ```
     Then edit `~/.config/dlm/config.toml`:
-    *   **Joplin:** Add your Web Clipper token.
+    *   **Joplin:** Enable Web Clipper in Joplin's settings, add its token to `[joplin]`, and keep Joplin running when exporting. DLM uses the Web Clipper API; it does not access Joplin's profile database directly.
     *   **Gemini AI** (choose one):
         *   **OAuth (recommended):** Add `llm.gemini.client_id` and `client_secret`, then run `dlm-auth`.
         *   **API key:** Set `llm.gemini.api_key` or the `GOOGLE_API_KEY` env var.
     *   **Readers:** Set `readers.pdf` / `readers.epub` if you want to override platform defaults.
+
+    For Sioyek, also configure its actual highlights database using the steps below. Installing the reader alone is not sufficient.
 
     **Upgrading from config.py?** Run `dlm-config migrate` to auto-convert.
 
@@ -105,6 +107,71 @@ This installs the following commands system-wide:
     ```bash
     dlm-doctor
     ```
+
+---
+
+### Sioyek Highlights Database Setup
+
+Sioyek stores highlights in a SQLite database named `shared.db`. DLM needs the database used by your installed reader; copying the PDF alone does not supply its Sioyek annotations. The companion `local.db` maps file paths to document hashes and is **not** the highlights database.
+
+DLM defaults to `~/.local/share/sioyek/shared.db`. Locations and capitalization can vary by installation. For example, the Sioyek AppImage on our Arch laptop uses `~/.config/.local/share/Sioyek/shared.db`. Verify the location on each machine instead of assuming the default is correct.
+
+1. Open a PDF in Sioyek, save a highlight, and close the reader for the initial setup check.
+2. Run `dlm-doctor`. With Sioyek selected, its **Sioyek database** check reports the configured path, verifies the columns needed for extraction, and counts highlights across all books. A missing, unreadable, or incompatible database fails the check; a readable database with no highlights produces a warning. For missing databases, it suggests existing files in common locations without changing your configuration.
+3. If needed, locate databases yourself. On Linux, start with:
+   ```bash
+   find "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CONFIG_HOME:-$HOME/.config}" -type f \( -name shared.db -o -name local.db \) 2>/dev/null
+   ```
+   If nothing appears, inspect the reader's configured data location or installation-specific directories. Do not create an empty database at DLM's default path. If several candidates exist, verify which contains your newly saved highlights using the read-only check below.
+4. Edit the existing sections in `~/.config/dlm/config.toml` (do not add duplicate TOML sections):
+   ```toml
+   [readers]
+   pdf = "sioyek"
+
+   [sioyek]
+   binary = "sioyek"
+   shared_db = "/absolute/path/to/verified/shared.db"
+   ```
+   For the laptop AppImage example, the value is `"~/.config/.local/share/Sioyek/shared.db"`. Keep paths and Joplin tokens per machine; never commit or sync your config file.
+5. Restart DLM to reload configuration and rerun `dlm-doctor`. Open the same PDF through DLM and enter `notes`. Confirm the highlights appear in Joplin's configured notebook (default: `Digital Library Notes`). Run `notes` again to confirm it reports no new highlights.
+
+**For setup agents:** A successful database check proves the configured database is readable, not that it belongs to the currently running Sioyek or contains highlights for a particular book. Verify a PDF with saved highlights and the resulting Joplin note before reporting the integration as tested. A reachable Joplin API alone is insufficient.
+
+#### Read-only check for a particular PDF
+
+This Python standard-library command counts highlights without modifying either database or contacting Joplin. Substitute the candidate database and the exact PDF you highlighted:
+
+```bash
+python3 - "/absolute/path/to/shared.db" "/absolute/path/to/book.pdf" <<'PYTHON'
+import hashlib
+import sqlite3
+import sys
+from pathlib import Path
+
+db, pdf = (Path(arg).expanduser().resolve() for arg in sys.argv[1:])
+digest = hashlib.md5()
+with pdf.open("rb") as source:
+    for chunk in iter(lambda: source.read(65536), b""):
+        digest.update(chunk)
+con = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)
+try:
+    matching = con.execute(
+        "SELECT COUNT(*) FROM highlights WHERE document_path = ?",
+        (digest.hexdigest(),),
+    ).fetchone()[0]
+    print(f"Database: {db}")
+    print(f"Highlights for this PDF: {matching}")
+finally:
+    con.close()
+PYTHON
+```
+
+Expect at least one match for your highlighted PDF. DLM matches records using the PDF's content MD5, so a different or modified PDF can return zero matches even when its title is the same.
+
+#### Troubleshooting export messages
+
+- `No highlights found.` currently means either the configured database is missing or it contains no matching highlights for this PDF. Run `dlm-doctor`, then the per-PDF check above.
+- `No new highlights to sync.` means the extracted IDs are already recorded as exported. That tracking lives in `notes_sync.json` under DLM's data directory (`$DLM_DATA_DIR` when set, otherwise `${XDG_DATA_HOME:-$HOME/.local/share}/dlm`). Do not delete tracking state as a database-path fix.
 
 ---
 
@@ -191,7 +258,9 @@ In the reading prompt, sync highlights to Joplin:
 ```text
 (dlm) > notes
 ```
-Pulls highlights from your reader and appends them to a Joplin notebook. Only **new** highlights are synced (tracked per book).
+Pulls highlights from your reader and appends them to a Joplin notebook. For Sioyek and Foliate, only **new** highlights are synced (tracked per book).
+
+Export is manual: run `notes` before leaving the reading session. Neither quitting DLM (`q`, `quit`, or `exit`) nor closing Sioyek triggers an export. After changing reader database settings, restart DLM. For missing Sioyek highlights, see [Sioyek Highlights Database Setup](#sioyek-highlights-database-setup).
 
 ### Sorting a book bundle (for agents)
 

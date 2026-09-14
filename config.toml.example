@@ -29,7 +29,9 @@
 [sioyek]
 # Binary name or full path
 # binary = "sioyek"
-# Path to Sioyek's SQLite highlights database
+# Path to the active Sioyek SQLite highlights database (not local.db).
+# Verify with dlm-doctor; see README: Sioyek Highlights Database Setup.
+# Some AppImage installations use ~/.config/.local/share/Sioyek/shared.db.
 # shared_db = "~/.local/share/sioyek/shared.db"
 
 # ── Foliate (Linux EPUB reader) ──────────────────────────────────

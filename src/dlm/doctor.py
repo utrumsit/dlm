@@ -9,6 +9,8 @@ import json
 import os
 import platform
 import shutil
+import sqlite3
+from contextlib import closing
 import sys
 from pathlib import Path
 
@@ -172,6 +174,51 @@ def _check_pdf_reader():
     else:
         check("PDF reader", "warn", f"Unknown platform ({sys_name})",
               "Set readers.pdf in config.toml")
+
+
+def _sioyek_db_candidates():
+    """Suggest existing common locations without selecting or changing a DB."""
+    home = Path.home()
+    data = Path(os.environ.get("XDG_DATA_HOME", home / ".local/share"))
+    config = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    paths = [base / app / "shared.db"
+             for base in (data, config / ".local/share", home / "Library/Application Support")
+             for app in ("sioyek", "Sioyek")]
+    return list(dict.fromkeys(p for p in paths if p.is_file()))
+
+
+def _check_sioyek_database():
+    """Validate the active reader's DB read-only, using extraction's settings."""
+    from .readers import get_reader
+    from .readers.sioyek import SioyekReader
+
+    reader = get_reader("pdf")
+    if not isinstance(reader, SioyekReader):
+        return
+    db = reader.shared_db.resolve()
+    fix = "Set sioyek.shared_db in config.toml to the active Sioyek shared.db, then restart DLM."
+    try:
+        if not db.is_file():
+            candidates = _sioyek_db_candidates()
+            if candidates:
+                fix += " Existing candidates (verify your highlights): " + ", ".join(map(str, candidates))
+            else:
+                fix += " Save a highlight in Sioyek and locate its shared.db; do not create an empty DB."
+            check("Sioyek database", "fail", f"Missing database: {db}", fix)
+            return
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)) as con:
+            # Check all columns used by extraction, even when the table is empty.
+            con.execute("SELECT id, document_path, desc, type FROM highlights LIMIT 0")
+            count = con.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
+    except (OSError, sqlite3.Error) as exc:
+        check("Sioyek database", "fail", f"Cannot read highlights from {db}: {exc}",
+              fix + " Check permissions, schema, and database locks; local.db is not the highlights DB.")
+        return
+    if count == 0:
+        check("Sioyek database", "warn", f"{db}: readable, but contains no highlights",
+              "Save a highlight and rerun dlm-doctor. If you already have highlights, verify this is the active database.")
+    else:
+        check("Sioyek database", "ok", f"{db}: {count} highlights (all books)")
 
 
 def _check_skim_available():
@@ -441,6 +488,7 @@ CHECKS = [
     _check_pdftotext,
     _check_exiftool,
     _check_pdf_reader,
+    _check_sioyek_database,
     _check_epub_reader,
     _check_joplin,
     _check_llm,
