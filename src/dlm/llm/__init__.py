@@ -1,20 +1,23 @@
 """
 LLM package — pluggable backend abstraction for the reading assistant.
 
-Backends are selected by the `llm.backend` config value. Three forms are
+Backends are selected by the `llm.backend` config value. Four forms are
 supported:
 
-    llm.backend = "gemini"                              # built-in (native)
+    llm.backend = "gemini"                              # built-in (native), the default
     llm.backend = "native:gemini"                       # explicit native
+    llm.backend = "grok"                                # built-in xAI Grok
+    llm.backend = "native:grok"                         # explicit native
     llm.backend = "cli:hermes"                          # shell out to a CLI
     llm.backend = "cli:hermes --provider X --model Y"  # CLI + extra flags
     llm.backend = "http:http://host:port/v1"            # OpenAI-compatible
+    llm.backend = "http:https://api.x.ai/v1"            # Grok via the HTTP form
 
 Dispatch is prefix-based:
 
   cli:<spec>    -> CLIBackend(spec)
   http:<url>    -> HTTPBackend(base_url=url, ...)
-  native:<x>    -> build the named native backend ("gemini" today)
+  native:<x>    -> build the named native backend ("gemini" or "grok")
   <bare>        -> treated as native:<bare> (back-compat for "gemini")
 
 `get_backend()` raises NotImplementedError with a helpful message listing
@@ -32,7 +35,7 @@ from typing import Optional
 from .base import LLMBackend
 
 # Backend-name registry. Keep this in one place so doctor can iterate it.
-KNOWN_NATIVE_BACKENDS = ("gemini",)
+KNOWN_NATIVE_BACKENDS = ("gemini", "grok")
 KNOWN_CLI_PRESETS = ("hermes", "claude", "codex")
 
 
@@ -55,6 +58,9 @@ def _build_native(name: str) -> LLMBackend:
     if name == "gemini":
         from .gemini import GeminiBackend
         return GeminiBackend()
+    if name == "grok":
+        from .grok import GrokBackend
+        return GrokBackend()
     raise NotImplementedError(
         f"Unknown native LLM backend: {name!r}. "
         f"Known native backends: {', '.join(KNOWN_NATIVE_BACKENDS)}."

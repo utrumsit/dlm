@@ -344,13 +344,23 @@ def _check_llm():
                   'Set llm.backend = "http:http://host:port/v1"')
             return
 
+        from .llm.http_backend import HTTPBackend
+        http = HTTPBackend(
+            base_url=base_url,
+            api_key=LLM_HTTP_API_KEY,
+            model=LLM_HTTP_MODEL,
+        )
+        model = http.model or "(no model set)"
+
         # Cheap reachability probe — accept any 2xx/4xx as proof of contact.
+        # Key resolution matches HTTPBackend, so XAI_API_KEY is sent when
+        # the URL is api.x.ai and llm.http.api_key / LLM_API_KEY are empty.
         try:
             import urllib.request
             req = urllib.request.Request(
-                f"{base_url.rstrip('/')}/models",
-                headers={"Authorization": f"Bearer {LLM_HTTP_API_KEY}"}
-                          if LLM_HTTP_API_KEY else {},
+                f"{http.base_url}/models",
+                headers={"Authorization": f"Bearer {http.api_key}"}
+                          if http.api_key else {},
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 _ = resp.status  # any response counts
@@ -358,13 +368,46 @@ def _check_llm():
         except Exception:
             ok = False
 
-        model = LLM_HTTP_MODEL or "(no model set)"
         if ok:
             check(label, "ok", f"{base_url} reachable (model: {model})")
         else:
             check(label, "warn",
                   f"Cannot reach {base_url} (model: {model})",
                   "Check the URL is correct and the server is running")
+        return
+
+    # ── xAI Grok ──────────────────────────────────────────────────────
+    if active in ("grok", "native:grok"):
+        import urllib.error
+        import urllib.request
+
+        from .llm.grok import GrokBackend
+        grok = GrokBackend()
+        model = grok.model or "(no model set)"
+        if not grok.is_available():
+            check("Grok", "warn", "No API key configured",
+                  "Export XAI_API_KEY or set llm.grok.api_key in config.toml")
+            return
+        try:
+            req = urllib.request.Request(
+                f"{grok.base_url}/models",
+                headers={"Authorization": f"Bearer {grok.api_key}"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                _ = resp.status
+            check("Grok", "ok", f"{grok.base_url} reachable (model: {model})")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                check("Grok", "fail", f"API key rejected (HTTP {e.code})",
+                      "Check XAI_API_KEY (create one at https://console.x.ai)")
+            else:
+                check("Grok", "warn",
+                      f"HTTP {e.code} from {grok.base_url} (model: {model})",
+                      "Check XAI_API_KEY and llm.grok.model")
+        except Exception:
+            check("Grok", "warn",
+                  f"Cannot reach {grok.base_url} (model: {model})",
+                  "Check your network connection")
         return
 
     # ── Native backends ───────────────────────────────────────────────
@@ -404,7 +447,7 @@ def _check_llm():
 
     # Unknown form
     check(label, "fail", "Unrecognized backend",
-          'Use native:<name>, cli:<command>, or http:<base_url>')
+          'Use gemini, grok, native:<name>, cli:<command>, or http:<base_url>')
 
 
 def _check_clipboard():

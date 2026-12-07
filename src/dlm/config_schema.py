@@ -30,9 +30,14 @@ class GeminiConfig:
     _dotted_prefix = "llm.gemini"
 
 
+# Current xAI flagship used when llm.grok.model is left unset.
+# Override per machine with llm.grok.model (grok-4, grok-4.6, …).
+DEFAULT_GROK_MODEL = "grok-4.7"
+
+
 @dataclass
 class LLMHttpConfig:
-    """OpenAI-compatible HTTP backend settings (llama.cpp, vLLM, Ollama, etc.).
+    """OpenAI-compatible HTTP backend settings (llama.cpp, vLLM, Ollama, xAI, etc.).
 
     Used when llm.backend starts with "http:". The base URL is the value of
     llm.backend itself (after stripping the prefix); these settings only
@@ -46,17 +51,35 @@ class LLMHttpConfig:
 
 
 @dataclass
+class LLMGrokConfig:
+    """xAI Grok settings.
+
+    Used when llm.backend is "grok" or "native:grok". Requests go to
+    https://api.x.ai/v1 (OpenAI-compatible chat completions).
+
+    Leave api_key empty and set the XAI_API_KEY environment variable.
+    A value here is only a fallback, and the environment variable wins.
+    """
+    api_key: str = ""
+    model: str = DEFAULT_GROK_MODEL
+
+    _dotted_prefix = "llm.grok"
+
+
+@dataclass
 class LLMConfig:
     """LLM backend settings.
 
     Supported forms for `backend`:
-      - "gemini" / "native:gemini"     built-in native backend
+      - "gemini" / "native:gemini"     built-in Gemini backend (the default)
+      - "grok" / "native:grok"         built-in xAI Grok backend
       - "cli:<command>"                shell out to a local agent CLI
       - "http:<base_url>"              OpenAI-compatible HTTP endpoint
     """
     backend: str = "gemini"
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
     http: LLMHttpConfig = field(default_factory=LLMHttpConfig)
+    grok: LLMGrokConfig = field(default_factory=LLMGrokConfig)
 
     _dotted_prefix = "llm"
 

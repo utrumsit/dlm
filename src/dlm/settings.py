@@ -8,12 +8,14 @@ Config priority:
   3. LIBRARY_ROOT/config.py     (legacy fallback at library root)
   4. Defaults + environment variables
 
-$GOOGLE_API_KEY env var always overrides config files.
+$GOOGLE_API_KEY and $XAI_API_KEY always override config files.
 """
 
 import os
 import sys
 from pathlib import Path
+
+from .config_schema import DEFAULT_GROK_MODEL
 
 # ── Library Root (unchanged) ──────────────────────────────────────────────
 LIBRARY_ROOT = Path(os.environ.get("DLM_LIBRARY_ROOT", Path.cwd())).resolve()
@@ -83,6 +85,8 @@ _config_store = {
     "LLM_HTTP_BASE_URL": "",
     "LLM_HTTP_API_KEY": "",
     "LLM_HTTP_MODEL": "",
+    "XAI_API_KEY": os.environ.get("XAI_API_KEY", ""),
+    "LLM_GROK_MODEL": DEFAULT_GROK_MODEL,
 }
 
 
@@ -137,6 +141,12 @@ def _apply_toml_to_store(toml_data: dict):
         _config_store["LLM_HTTP_API_KEY"] = http["api_key"]
     if "model" in http and http["model"]:
         _config_store["LLM_HTTP_MODEL"] = http["model"]
+
+    grok = llm.get("grok", {})
+    if grok.get("api_key"):
+        _config_store["XAI_API_KEY"] = grok["api_key"]
+    if grok.get("model"):
+        _config_store["LLM_GROK_MODEL"] = grok["model"]
 
 
 def _apply_py_config(mod):
@@ -245,6 +255,16 @@ def _auto_migrate_py_to_toml(py_path: Path) -> bool:
     return False
 
 
+def _apply_env_overrides():
+    """Let secret environment variables win over config-file values."""
+    google_key = os.environ.get("GOOGLE_API_KEY", "")
+    if google_key:
+        _config_store["GOOGLE_API_KEY"] = google_key
+    xai_key = os.environ.get("XAI_API_KEY", "")
+    if xai_key:
+        _config_store["XAI_API_KEY"] = xai_key
+
+
 # ── Main config loading logic ─────────────────────────────────────────────
 def load_config():
     """Load configuration (called at import time)."""
@@ -252,10 +272,7 @@ def load_config():
     if LOCAL_TOML_PATH.exists():
         toml_data = _load_toml_config(LOCAL_TOML_PATH)
         _apply_toml_to_store(toml_data)
-        # Env override for GOOGLE_API_KEY
-        env_key = os.environ.get("GOOGLE_API_KEY", "")
-        if env_key:
-            _config_store["GOOGLE_API_KEY"] = env_key
+        _apply_env_overrides()
         return
 
     # Step 2: Check for local config.py → auto-migrate
@@ -264,9 +281,7 @@ def load_config():
             # Reload from the newly created TOML
             toml_data = _load_toml_config(LOCAL_TOML_PATH)
             _apply_toml_to_store(toml_data)
-            env_key = os.environ.get("GOOGLE_API_KEY", "")
-            if env_key:
-                _config_store["GOOGLE_API_KEY"] = env_key
+            _apply_env_overrides()
             return
 
     # Step 3: Fallback to legacy library-root config.py
@@ -279,16 +294,11 @@ def load_config():
             print(f"\033[93mCause: {e}\033[0m")
             print("Tip: Create a local config instead:")
             print(f"       mkdir -p ~/.config/dlm && cp config.toml.example ~/.config/dlm/config.toml")
-        # Env override
-        env_key = os.environ.get("GOOGLE_API_KEY", "")
-        if env_key:
-            _config_store["GOOGLE_API_KEY"] = env_key
+        _apply_env_overrides()
         return
 
     # Step 4: No config file — defaults + env vars (already in store)
-    env_key = os.environ.get("GOOGLE_API_KEY", "")
-    if env_key:
-        _config_store["GOOGLE_API_KEY"] = env_key
+    _apply_env_overrides()
 
 
 # Run config loading at import time
