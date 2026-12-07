@@ -89,9 +89,10 @@ This installs the following commands system-wide:
     ```
     Then edit `~/.config/dlm/config.toml`:
     *   **Joplin:** Enable Web Clipper in Joplin's settings, add its token to `[joplin]`, and keep Joplin running when exporting. DLM uses the Web Clipper API; it does not access Joplin's profile database directly.
-    *   **Gemini AI** (choose one):
+    *   **Gemini AI** (the default; choose one):
         *   **OAuth (recommended):** Add `llm.gemini.client_id` and `client_secret`, then run `dlm-auth`.
         *   **API key:** Set `llm.gemini.api_key` or the `GOOGLE_API_KEY` env var.
+    *   **Grok (xAI), optional:** `export XAI_API_KEY=...` and set `llm.backend = "grok"`. See [Choosing your "ask" backend](#choosing-your-ask-backend).
     *   **Readers:** Set `readers.pdf` / `readers.epub` if you want to override platform defaults.
 
     For Sioyek, also configure its actual highlights database using the steps below. Installing the reader alone is not sufficient.
@@ -209,32 +210,74 @@ You can also use it inside Reading Mode after opening a book:
 
 #### Choosing your "ask" backend
 
-`dlm ask` is backend-agnostic. Three forms of `llm.backend` are supported:
+`dlm ask` is backend-agnostic. Four forms of `llm.backend` are supported. Gemini stays the default.
 
 | Form | Example | Use when |
 |------|---------|----------|
 | `native:gemini` (or just `gemini`) | `gemini` | You want Google's Gemini, configured via `dlm-auth` or `llm.gemini.api_key` |
+| `grok` (or `native:grok`) | `grok` | You want xAI Grok. Export `XAI_API_KEY`. Default model is `grok-4.7` |
 | `cli:<command>` | `cli:hermes --provider sauron_qwen --model pi` | You want to route through a local agent CLI (Hermes, Claude Code, Codex, Ollama, anything) |
-| `http:<base_url>` | `http:http://100.89.104.72:8099/v1` | You have an OpenAI-compatible endpoint (llama.cpp, vLLM, Ollama, LM Studio, OpenAI) |
+| `http:<base_url>` | `http:https://api.x.ai/v1` | You have an OpenAI-compatible endpoint (llama.cpp, vLLM, Ollama, LM Studio, xAI, OpenAI) |
 
 In `~/.config/dlm/config.toml`:
 
 ```toml
 [llm]
-# Pick one of:
+# Pick one. Leaving this unset keeps Gemini.
 backend = "gemini"
+# backend = "grok"
 # backend = "cli:hermes --provider sauron_qwen --model pi"
 # backend = "http:http://localhost:11434/v1"
+# backend = "http:https://api.x.ai/v1"
+
+[llm.grok]
+# Key: export XAI_API_KEY (preferred). Do not commit a key.
+# api_key = ""
+# model = "grok-4.7"   # default; also grok-4, grok-4.6, …
 
 # Required only for http: backends
 [llm.http]
-# api_key = "..."   # or set LLM_API_KEY env var
+# api_key = ""          # or LLM_API_KEY; api.x.ai also accepts XAI_API_KEY
 # model   = "qwen3.8-flash-next"
+```
+
+**Turn on Grok** on this machine:
+
+```bash
+export XAI_API_KEY="..."          # shell profile; create the key at https://console.x.ai
+```
+
+```toml
+[llm]
+backend = "grok"
+```
+
+```bash
+dlm-doctor                        # checks the key against https://api.x.ai/v1
+dlm ask "explain this in simple terms"
+```
+
+One shot, without editing config:
+
+```bash
+XAI_API_KEY="..." DLM_BACKEND=grok dlm ask "summarize this"
+```
+
+The same API works through the generic HTTP backend. Set the model yourself; this form does not apply the `grok-4.7` default:
+
+```toml
+[llm]
+backend = "http:https://api.x.ai/v1"
+
+[llm.http]
+model = "grok-4.7"
+# key from $XAI_API_KEY or $LLM_API_KEY
 ```
 
 You can override per-invocation with the `DLM_BACKEND` environment variable:
 
 ```bash
+DLM_BACKEND=grok dlm ask "summarize this"
 DLM_BACKEND="cli:claude -p" dlm ask "summarize this"
 ```
 
@@ -328,9 +371,12 @@ dlm/
 ├── src/dlm/
 │   ├── auth/            # Google OAuth2 flow for Gemini
 │   │   └── __init__.py
-│   ├── llm/             # LLM backend abstraction (v1: Gemini only)
+│   ├── llm/             # LLM backends (default: Gemini)
 │   │   ├── base.py      # LLMBackend abstract class
 │   │   ├── gemini.py    # Gemini implementation
+│   │   ├── grok.py      # xAI Grok (https://api.x.ai/v1)
+│   │   ├── http_backend.py  # OpenAI-compatible HTTP
+│   │   ├── cli_backend.py   # Local agent CLIs
 │   │   └── __init__.py  # get_backend() dispatcher
 │   ├── readers/         # Reader abstraction (PDF + EPUB)
 │   │   ├── base.py      # Reader abstract class + Highlight dataclass

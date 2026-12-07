@@ -51,7 +51,7 @@ Pluggable LLM backend abstraction. Each backend implements `LLMBackend`:
 - `ask(context, question)` → `str` — send a question about context text
 
 `get_backend()` dispatches based on `llm.backend` config (default: "gemini").
-v1 ships only `GeminiBackend`. Other backends can be added later.
+Built-in native backends are Gemini and Grok (xAI). CLI and OpenAI-compatible HTTP backends are also supported. Do not change the default away from Gemini.
 
 ### Config (`settings.py` + `config_schema.py`)
 TOML config at `~/.config/dlm/config.toml`. Schema defined as dataclasses in `config_schema.py`. Settings exported as module-level names via `__getattr__` for backward compatibility. Legacy `config.py` auto-migrates on first run.
@@ -67,7 +67,7 @@ TOML config at `~/.config/dlm/config.toml`. Schema defined as dataclasses in `co
 | `fzf.py` | Interactive fzf-based search with preview panel |
 | `opener.py` | Unified file opener — delegates to `readers/` package |
 | `readers/` | Reader abstraction (Skim, Apple Books, Sioyek, Foliate) |
-| `llm/` | LLM backend abstraction. `native:gemini`, `cli:<command>`, `http:<url>` |
+| `llm/` | LLM backend abstraction. `gemini` (default), `grok`, `cli:<command>`, `http:<url>` |
 | `auth/` | Google OAuth2 flow for Gemini |
 | `data.py` | Shared data access — `load_catalog()`, `load_progress()`, `save_progress()` |
 | `catalog.py` | Scans library folders, extracts PDF/EPUB metadata, builds `catalog.json` |
@@ -111,6 +111,8 @@ This file is **local per machine** — never synced. TOML format with sections:
 | `[joplin]` | `token`, `api_url`, `notebook_name` | Joplin Web Clipper |
 | `[llm]` | `backend` | LLM backend (default: "gemini") |
 | `[llm.gemini]` | `api_key`, `client_id`, `client_secret` | Google Gemini credentials |
+| `[llm.grok]` | `api_key`, `model` | xAI Grok. Key from `XAI_API_KEY` if empty. Default model `grok-4.7` |
+| `[llm.http]` | `base_url`, `api_key`, `model` | OpenAI-compatible HTTP endpoint (`LLM_API_KEY`; `api.x.ai` also reads `XAI_API_KEY`) |
 | `[readers]` | `pdf`, `epub` | Reader override (empty = platform default) |
 | `[skim]` | `app_path` | Skim.app bundle path (macOS) |
 | `[sioyek]` | `binary`, `shared_db` | Sioyek binary and highlights DB |
@@ -156,27 +158,32 @@ If neither clipboard nor a saved page is available, DLM tells you to copy text o
 
 This works **reader-agnostically** — Sioyek, Skim, Foliate, Apple Books all just work because DLM reads from the file itself, not from the reader's IPC.
 
-The backend is selected by `llm.backend` in `~/.config/dlm/config.toml`. Three forms:
+The backend is selected by `llm.backend` in `~/.config/dlm/config.toml`. Four forms. Gemini stays the default.
 
 ```toml
 [llm]
-# 1. Built-in (Gemini — needs dlm-auth or llm.gemini.api_key)
+# 1. Built-in (Gemini — needs dlm-auth or llm.gemini.api_key). Default.
 backend = "gemini"
 
-# 2. Shell out to a local agent CLI
+# 2. Built-in xAI Grok. Export XAI_API_KEY; do not commit a key.
+#    Default model is grok-4.7 (override with llm.grok.model).
+# backend = "grok"
+
+# 3. Shell out to a local agent CLI
 #    Hermes preset uses -z for one-shot; pass provider/model as extras.
-backend = "cli:hermes --provider sauron_qwen --model pi"
+# backend = "cli:hermes --provider sauron_qwen --model pi"
 #    Other presets: "cli:claude", "cli:codex", or any free-form command.
 #    Use DLM_CLI_TIMEOUT=300 if the agent is slow to start.
 
-# 3. OpenAI-compatible HTTP endpoint (llama.cpp, vLLM, Ollama, LM Studio)
+# 4. OpenAI-compatible HTTP endpoint (llama.cpp, vLLM, Ollama, LM Studio, xAI)
 # backend = "http:http://100.89.104.72:8099/v1"
+# backend = "http:https://api.x.ai/v1"
 # [llm.http]
-# api_key = "..."    # or LLM_API_KEY env var
-# model   = "qwen3.8-flash-next"
+# api_key = ""       # or LLM_API_KEY; api.x.ai also reads XAI_API_KEY
+# model   = "grok-4.7"
 ```
 
-Override per-invocation with `DLM_BACKEND="cli:claude -p" dlm ask "..."`.
+Override per-invocation with `DLM_BACKEND=grok dlm ask "..."` or `DLM_BACKEND="cli:claude -p" dlm ask "..."`. Grok one-shots still need `XAI_API_KEY`.
 
 **Each machine picks its own.** The config is per-machine (Syncthing excludes it), so the macOS box can use Gemini while the Linux box uses sauron_qwen via Hermes. `dlm-doctor` shows which one is active and whether it's reachable.
 

@@ -52,8 +52,13 @@
 
 # ── LLM (AI Reading Assistant) ───────────────────────────────────
 [llm]
-# Backend (only "gemini" is supported currently)
+# Which model answers `dlm ask`. Default is Gemini.
 # backend = "gemini"
+# backend = "grok"
+# backend = "cli:hermes --provider sauron_qwen --model pi"
+# backend = "http:http://localhost:11434/v1"
+# Grok via the generic OpenAI-compatible client (set [llm.http] model too):
+# backend = "http:https://api.x.ai/v1"
 
 [llm.gemini]
 # Option 1: API key (get from https://aistudio.google.com/app/apikey)
@@ -66,3 +71,17 @@
 # client_secret = ""
 #
 # API key can also be set via $GOOGLE_API_KEY environment variable.
+
+[llm.grok]
+# xAI Grok. Used when backend = "grok" (or "native:grok").
+# Create a key at https://console.x.ai and export it. Do not commit a key.
+#   export XAI_API_KEY="..."
+# api_key = ""
+# Default model is grok-4.7. Uncomment to pin another (grok-4, grok-4.6, …):
+# model = "grok-4.7"
+
+[llm.http]
+# Used when backend starts with "http:".
+# For Grok this way: model = "grok-4.7", key from $XAI_API_KEY or $LLM_API_KEY.
+# api_key = ""
+# model = ""
