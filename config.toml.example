@@ -50,6 +50,16 @@
 # Notebook name for exported notes
 # notebook_name = "Digital Library Notes"
 
+# ── Notes export ─────────────────────────────────────────────────
+# destination: joplin (default), obsidian, or both.
+# vault is the directory that contains .obsidian. One Markdown file per book
+# is written under subdir. A Joplin note already using that filename is left
+# alone; the new note gets a " (2)" suffix.
+# [notes]
+# destination = "obsidian"
+# vault = "/path/to/vault"
+# subdir = "Highlights"
+
 # ── LLM (AI Reading Assistant) ───────────────────────────────────
 [llm]
 # Which model answers `dlm ask`. Default is Gemini.

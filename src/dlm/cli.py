@@ -359,7 +359,7 @@ def reading_mode_loop(entry):
     print("  ask <question>            Ask AI (clipboard if set, else this page)")
     print("  askp [N] <question>       Ask AI about this page (skips clipboard)")
     print("  page N                    Set the current page number")
-    print("  notes                     Export notes to Joplin now")
+    print("  notes                     Export notes to Joplin or Obsidian")
     print("  done                      Mark this book as read")
     print("  unread                    Remove read status")
     print("  q                         Quit reading session (and return to search)")
@@ -415,7 +415,7 @@ def reading_mode_loop(entry):
             continue
 
         if user_input.lower() == "notes":
-            export_notes_to_joplin(entry)
+            export_notes(entry)
             continue
 
         cmd = user_input.split(maxsplit=1)[0].lower()
@@ -482,28 +482,22 @@ def _format_biblio_md(entry):
 
 
 def _sync_highlights_to_joplin(entry, highlights, author_tags):
-    """Sync a list of Highlight objects to Joplin using intelligent merge.
-
-    Only pushes highlights whose uuid hasn't been seen before for this book.
-    Returns True if anything was exported, False if nothing new.
-    """
+    """Append highlights Joplin has not already received."""
     title = entry.get("title", "Notes")
-    book_id = entry.get("id")
+    book_id = str(entry.get("id") or "")
 
     if not highlights:
         print("No highlights found.")
         return False
 
-    from .sync_state import load_synced_ids, add_synced_ids
+    from .sync_state import add_synced_ids, load_synced_ids
 
-    already = load_synced_ids(book_id) if book_id else set()
+    already = load_synced_ids(book_id, "joplin") if book_id else set()
     new = [h for h in highlights if h.uuid not in already]
-
     if not new:
         print("No new highlights to sync.")
         return False
 
-    # Format new highlights as markdown
     biblio_str = _format_biblio_md(entry)
     lines = [f"# Notes for {title}", "", biblio_str, "", "---", ""]
     for hl in new:
@@ -515,33 +509,58 @@ def _sync_highlights_to_joplin(entry, highlights, author_tags):
             lines.append(f"(page {hl.page})")
         lines.append("")
 
-    notes_md = "\n".join(lines)
-
     print(f"Found {len(new)} new highlight(s) (of {len(highlights)} total). Exporting to Joplin...")
     joplin = JoplinClient()
     if joplin.notebook_id:
-        joplin.create_or_update_note(title, notes_md, tags=author_tags, append=True)
+        joplin.create_or_update_note(title, "\n".join(lines), tags=author_tags, append=True)
         if book_id:
-            add_synced_ids(book_id, [h.uuid for h in new])
-    else:
-        print("Could not find or create Joplin notebook. Please check your config.")
-    return True
+            add_synced_ids(book_id, [h.uuid for h in new], "joplin")
+        return True
+    print("Could not find or create Joplin notebook. Please check your config.")
+    return False
 
 
-def export_notes_to_joplin(entry):
-    """Extract notes and export them to Joplin.
+def _export_highlights(entry, highlights, author_tags):
+    """Send a highlight list to each configured destination."""
+    from .obsidian import NotesError, destinations, export_highlights
 
-    For readers returning list[Highlight] (Sioyek, Foliate), uses intelligent
-    sync: only new highlights are pushed.
-    For legacy readers (Skim on Mac → string, Apple Books → dict), preserves
-    the existing full-export behaviour.
+    if not highlights:
+        print("No highlights found.")
+        return False
+
+    try:
+        dests = destinations()
+    except NotesError as exc:
+        print(exc)
+        return False
+
+    wrote = False
+    for dest in dests:
+        if dest == "obsidian":
+            try:
+                result = export_highlights(entry, highlights)
+            except NotesError as exc:
+                print(exc)
+                continue
+            print(result.message)
+            wrote = wrote or result.written > 0
+        else:
+            wrote = _sync_highlights_to_joplin(entry, highlights, author_tags) or wrote
+    return wrote
+
+
+def export_notes(entry):
+    """Extract notes and export them.
+
+    Destination comes from notes.destination: joplin, obsidian, or both.
+    Sioyek and Foliate return highlight ids, and only new ones are written.
+    Skim and Apple Books return one blob. Obsidian writes that blob once.
     """
     file_path = entry["file_path"]
     full_path = LIBRARY_ROOT / file_path
     file_type = entry.get("file_type", "").lower()
     title = entry.get("title", "Notes")
     author = entry.get("author", "")
-    book_id = entry.get("id")
 
     # Create author tag
     author_tags = []
@@ -563,8 +582,7 @@ def export_notes_to_joplin(entry):
         highlights = get_highlights_from_reader("pdf", full_path)
 
         if isinstance(highlights, list):
-            # Highlight-list reader (Sioyek on Linux, etc.)
-            return _sync_highlights_to_joplin(entry, highlights, author_tags)
+            return _export_highlights(entry, highlights, author_tags)
 
         # Legacy path: string-based extraction (Skim on Mac)
         skim_notes = extract_skim_notes(full_path)
@@ -580,8 +598,7 @@ def export_notes_to_joplin(entry):
         highlights = get_highlights_from_reader(file_type, full_path)
 
         if isinstance(highlights, list):
-            # Highlight-list reader (Foliate on Linux)
-            return _sync_highlights_to_joplin(entry, highlights, author_tags)
+            return _export_highlights(entry, highlights, author_tags)
 
         # Legacy path: Apple Books dict (macOS)
         data = extract_apple_books_notes(title)
@@ -617,16 +634,34 @@ def export_notes_to_joplin(entry):
                     formatted_notes.append(f"\n**Note:** {note['note']}\n")
             notes = "\n".join(formatted_notes)
 
-    # ── Final export ──────────────────────────────────────────────
-    if notes:
+    # ── Final export (readers that return one blob, not highlight ids) ──
+    if not notes:
+        print("No new notes found to export.")
+        return
+
+    from .obsidian import NotesError, destinations, export_legacy_markdown
+
+    try:
+        dests = destinations()
+    except NotesError as exc:
+        print(exc)
+        return
+
+    for dest in dests:
+        if dest == "obsidian":
+            try:
+                result = export_legacy_markdown(entry, notes)
+            except NotesError as exc:
+                print(exc)
+                continue
+            print(result.message)
+            continue
         print("Found notes. Exporting to Joplin...")
         joplin = JoplinClient()
         if joplin.notebook_id:
             joplin.create_or_update_note(title, notes, tags=author_tags, append=True)
         else:
             print("Could not find or create Joplin notebook. Please check your config.")
-    else:
-        print("No new notes found to export.")
 
 
 def print_usage():

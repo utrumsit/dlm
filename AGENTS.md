@@ -20,7 +20,7 @@ This code directory is synced via **Syncthing** across multiple machines (macOS 
 6. Verify: `dlm-doctor`
 
 ## What This Is
-A cross-platform CLI toolset for managing a personal digital library using Dewey Decimal Classification (DDC). Search via fzf, open PDFs in Skim (macOS) or Sioyek (Linux), EPUBs in Apple Books (macOS) or Foliate (Linux), extract annotations, and sync notes to Joplin.
+A cross-platform CLI toolset for managing a personal digital library using Dewey Decimal Classification (DDC). Search via fzf, open PDFs in Skim (macOS) or Sioyek (Linux), EPUBs in Apple Books (macOS) or Foliate (Linux), extract annotations, and sync notes to Joplin or an Obsidian vault.
 
 **Why it exists:** Humble Bundle (and similar) dumped a lot of PDFs with no good way to find or read them. The loop is search → open in a real reader → highlights into Joplin. Not Calibre. Karl will make it cooler later; do not expand it in a setup session.
 
@@ -74,8 +74,9 @@ TOML config at `~/.config/dlm/config.toml`. Schema defined as dataclasses in `co
 | `sort.py` | Auto-sorts `_Inbox/` files using Open Library DDC lookup. **Do not use on new Humble/O'Reilly bundles** — see `scripts/sort_inbox.py` |
 | `scripts/sort_inbox.py` | Agent helper (`dlm-sort-inbox`). Files a bundle from `_Inbox` using PDF-native metadata + guessed DDC |
 | `extractor.py` | Thin wrappers delegating to reader classes |
-| `sync_state.py` | Tracks which highlight IDs have been synced to Joplin |
+| `sync_state.py` | Tracks which highlight IDs have been exported, per destination |
 | `joplin.py` | Joplin Web Clipper API client with smart note merging |
+| `obsidian.py` | Writes one Markdown file per book into an Obsidian vault |
 | `toc.py` | Generates `TOC.md` from library structure |
 | `init.py` | Scaffolds a new library with DDC folders |
 | `lookup.py` | Shared metadata lookup (ISBN, OpenLibrary, Google Books) |
@@ -109,6 +110,7 @@ This file is **local per machine** — never synced. TOML format with sections:
 | Section | Key | Purpose |
 |---------|-----|---------|
 | `[joplin]` | `token`, `api_url`, `notebook_name` | Joplin Web Clipper |
+| `[notes]` | `destination`, `vault`, `subdir` | `joplin` (default), `obsidian`, or `both`. Vault is the directory that contains `.obsidian` |
 | `[llm]` | `backend` | LLM backend (default: "gemini") |
 | `[llm.gemini]` | `api_key`, `client_id`, `client_secret` | Google Gemini credentials |
 | `[llm.grok]` | `api_key`, `model` | xAI Grok. Key from `XAI_API_KEY` if empty. Default model `grok-4.7` |

@@ -28,6 +28,9 @@ from .settings import (
     LLM_HTTP_BASE_URL,
     LLM_HTTP_API_KEY,
     LLM_HTTP_MODEL,
+    NOTES_DESTINATION,
+    NOTES_SUBDIR,
+    NOTES_VAULT,
 )
 
 # ── ANSI colours ──────────────────────────────────────────────────────────
@@ -273,6 +276,36 @@ def _check_epub_reader():
     else:
         check("EPUB reader", "warn", f"Unknown platform ({sys_name})",
               "Set readers.epub in config.toml")
+
+
+def _check_obsidian_vault():
+    """The configured directory is an Obsidian vault."""
+    from .obsidian import NotesError, notes_dir, require_vault
+
+    try:
+        root = require_vault(NOTES_VAULT)
+        folder = notes_dir(root, NOTES_SUBDIR or "Highlights")
+    except NotesError as exc:
+        check("Obsidian", "fail", str(exc),
+              "Set notes.vault to the directory that contains .obsidian")
+        return
+    if folder.is_dir():
+        check("Obsidian", "ok", str(folder))
+    else:
+        check("Obsidian", "ok", f"{folder} (created on the first notes export)")
+
+
+def _check_notes():
+    """Check whichever destination `notes` is set to use."""
+    dest = str(NOTES_DESTINATION or "joplin").strip().lower()
+    if dest not in ("joplin", "obsidian", "both"):
+        check("Notes", "fail", f"unknown destination {dest!r}",
+              "Set notes.destination to joplin, obsidian, or both")
+        return
+    if dest in ("obsidian", "both"):
+        _check_obsidian_vault()
+    if dest in ("joplin", "both"):
+        _check_joplin()
 
 
 def _check_joplin():
@@ -533,7 +566,7 @@ CHECKS = [
     _check_pdf_reader,
     _check_sioyek_database,
     _check_epub_reader,
-    _check_joplin,
+    _check_notes,
     _check_llm,
     _check_clipboard,
 ]

@@ -10,7 +10,7 @@ Now featuring an **AI Reading Assistant** that answers questions about selected 
 
 *   **System-Wide CLI:** Type `dlm` from anywhere to fuzzy-search your library.
 *   **AI Reading Assistant:** Select text in your reader, copy it, then run `dlm ask "what does this mean?"` — DLM sends the selection to Gemini and prints the answer.
-*   **Smart Annotation Sync:** Run `notes` in a reading session to extract highlights from Skim (macOS PDF), Sioyek (Linux/macOS PDF), and Foliate (Linux EPUB) into Joplin. Sioyek and Foliate exports track previously synced highlights per book.
+*   **Smart Annotation Sync:** Run `notes` in a reading session to extract highlights from Skim (macOS PDF), Sioyek (Linux/macOS PDF), and Foliate (Linux EPUB). The destination is Joplin, an Obsidian vault, or both. Sioyek and Foliate exports track previously synced highlights per book and per destination.
 *   **Auto-Sorting:** Automatically organizes `_Inbox` files into DDC subject folders.
 *   **Bundle ingest (agents):** `dlm-sort-inbox` files a Humble/O'Reilly drop using PDF-native metadata instead of Open Library.
 *   **Code/Data Separation:** Your library lives wherever you want (local, OneDrive, Dropbox); the code lives here.
@@ -297,11 +297,11 @@ Free-form CLIs are also accepted: `cli:ollama run llama3.2`, `cli:/usr/local/bin
 Run `dlm-doctor` to see which backend is active and whether it's reachable.
 
 ### Sync Notes
-In the reading prompt, sync highlights to Joplin:
+In the reading prompt, sync highlights:
 ```text
 (dlm) > notes
 ```
-Pulls highlights from your reader and appends them to a Joplin notebook. For Sioyek and Foliate, only **new** highlights are synced (tracked per book).
+Pulls highlights from your reader. `[notes] destination` chooses Joplin, an Obsidian vault, or both. The default is Joplin. For Obsidian, set `vault` to the directory that contains `.obsidian` and `subdir` to the folder inside it (default `Highlights`). Each book becomes one Markdown file, `Title - Author.md`. A later `notes` appends new highlights and leaves anything you typed in Obsidian where it is. For Sioyek and Foliate, only **new** highlights are synced, tracked per book and per destination. A highlight already sent to Joplin is still written the first time you switch the destination to Obsidian.
 
 Export is manual: run `notes` before leaving the reading session. Neither quitting DLM (`q`, `quit`, or `exit`) nor closing Sioyek triggers an export. After changing reader database settings, restart DLM. For missing Sioyek highlights, see [Sioyek Highlights Database Setup](#sioyek-highlights-database-setup).
 
@@ -395,12 +395,13 @@ dlm/
 │   ├── fzf.py           # fzf interactive search interface
 │   ├── init.py          # Library scaffolding
 │   ├── joplin.py        # Joplin Web Clipper integration
+│   ├── obsidian.py      # Obsidian vault Markdown export
 │   ├── lookup.py        # Metadata lookup (ISBN, OpenLibrary, Google Books)
 │   ├── metafix.py       # Retroactive metadata fixer
 │   ├── opener.py        # File opening (delegates to readers/)
 │   ├── settings.py      # Config loading (TOML + legacy Python)
 │   ├── sort.py          # Inbox auto-sorting
-│   ├── sync_state.py    # Joplin highlight sync tracking
+│   ├── sync_state.py    # Highlight export tracking (Joplin and Obsidian)
 │   └── toc.py           # Table of contents generator
 ├── config.toml.example  # TOML config template (recommended)
 ├── config.py.example    # Python config template (deprecated, auto-migrates)

@@ -129,6 +129,21 @@ class LibraryConfig:
 
 
 @dataclass
+class NotesConfig:
+    """Where `notes` writes highlights.
+
+    destination is "joplin", "obsidian", or "both".
+    vault is the Obsidian vault directory (the one that contains .obsidian).
+    subdir is a folder inside that vault. One Markdown file per book.
+    """
+    destination: str = "joplin"
+    vault: str = ""
+    subdir: str = "Highlights"
+
+    _dotted_prefix = "notes"
+
+
+@dataclass
 class Config:
     """Root configuration object."""
     library: LibraryConfig = field(default_factory=LibraryConfig)
@@ -137,6 +152,7 @@ class Config:
     sioyek: SioyekConfig = field(default_factory=SioyekConfig)
     foliate: FoliateConfig = field(default_factory=FoliateConfig)
     joplin: JoplinConfig = field(default_factory=JoplinConfig)
+    notes: NotesConfig = field(default_factory=NotesConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
 
     # ---- Helpers --------------------------------------------------------- #
@@ -181,6 +197,7 @@ class Config:
             ("sioyek", cfg.sioyek, SioyekConfig),
             ("foliate", cfg.foliate, FoliateConfig),
             ("joplin", cfg.joplin, JoplinConfig),
+            ("notes", cfg.notes, NotesConfig),
             ("llm", cfg.llm, LLMConfig),
         ]
         for prefix, sub, sub_cls in sections:

@@ -81,6 +81,9 @@ _config_store = {
     "SIOYEK_SHARED_DB": "~/.local/share/sioyek/shared.db",
     "FOLIATE_BINARY": "foliate",
     "FOLIATE_LIBRARY_DIR": "~/.local/share/com.github.johnfactotum.Foliate",
+    "NOTES_DESTINATION": "joplin",
+    "NOTES_VAULT": "",
+    "NOTES_SUBDIR": "Highlights",
     "LLM_BACKEND": "gemini",
     "LLM_HTTP_BASE_URL": "",
     "LLM_HTTP_API_KEY": "",
@@ -121,6 +124,14 @@ def _apply_toml_to_store(toml_data: dict):
         _config_store["FOLIATE_BINARY"] = foliate["binary"]
     if foliate.get("library_dir"):
         _config_store["FOLIATE_LIBRARY_DIR"] = foliate["library_dir"]
+
+    notes = toml_data.get("notes", {})
+    if notes.get("destination"):
+        _config_store["NOTES_DESTINATION"] = notes["destination"]
+    if notes.get("vault"):
+        _config_store["NOTES_VAULT"] = notes["vault"]
+    if notes.get("subdir"):
+        _config_store["NOTES_SUBDIR"] = notes["subdir"]
 
     llm = toml_data.get("llm", {})
     if llm.get("backend"):
